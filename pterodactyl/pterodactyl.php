@@ -311,6 +311,35 @@ function pterodactyl_GetOption(array $params, $id, $default = NULL) {
     return $default;
 }
 
+/**
+ * Finds the panel user with exactly this email, or returns null.
+ *
+ * The panel's email filter can return more than one user, so every page is
+ * read and only an exact match counts. Case is ignored, as it is by the
+ * panel's own check that emails are unique.
+ */
+function pterodactyl_FindUserByEmail(array $params, $email) {
+    $email = pterodactyl_LowerCase($email);
+    $page = 1;
+
+    do {
+        $result = pterodactyl_API($params, 'users?filter[email]=' . urlencode($email) . '&per_page=100&page=' . $page);
+        if($result['status_code'] !== 200) throw new Exception('Failed to search for the user, received error code: ' . $result['status_code'] . '. Enable module debug log for more info.');
+
+        foreach($result['data'] as $user) {
+            if(pterodactyl_LowerCase($user['attributes']['email']) === $email) return $user;
+        }
+
+        $pages = isset($result['meta']['pagination']['total_pages']) ? (int) $result['meta']['pagination']['total_pages'] : 1;
+    } while($page++ < $pages);
+
+    return null;
+}
+
+function pterodactyl_LowerCase($value) {
+    return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+}
+
 function pterodactyl_CreateAccount(array $params) {
     try {
         $serverId = pterodactyl_GetServerID($params);
@@ -318,8 +347,10 @@ function pterodactyl_CreateAccount(array $params) {
 
         $userResult = pterodactyl_API($params, 'users/external/' . $params['clientsdetails']['id']);
         if($userResult['status_code'] === 404) {
-            $userResult = pterodactyl_API($params, 'users?filter[email]=' . urlencode($params['clientsdetails']['email']));
-            if($userResult['meta']['pagination']['total'] === 0) {
+            $user = pterodactyl_FindUserByEmail($params, $params['clientsdetails']['email']);
+            if(isset($user)) {
+                $userResult = array_merge($user, ['status_code' => 200]);
+            } else {
                 $userResult = pterodactyl_API($params, 'users', [
                     'username' => pterodactyl_GetOption($params, 'username', pterodactyl_GenerateUsername()),
                     'email' => $params['clientsdetails']['email'],
@@ -327,14 +358,6 @@ function pterodactyl_CreateAccount(array $params) {
                     'last_name' => $params['clientsdetails']['lastname'],
                     'external_id' => (string) $params['clientsdetails']['id'],
                 ], 'POST');
-            } else {
-                foreach($userResult['data'] as $key => $value) {
-                    if($value['attributes']['email'] === $params['clientsdetails']['email']) {
-                        $userResult = array_merge($userResult, $value);
-                        break;
-                    }
-                }
-                $userResult = array_merge($userResult, $userResult['data'][0]);
             }
         }
 
